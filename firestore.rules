@@ -1,0 +1,139 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // --- Helper Functions ---
+    function getOwnData() {
+      return get(/databases/$(database)/documents/members/$(request.auth.uid)).data;
+    }
+
+    function isVerified() {
+      return getOwnData().verified == true;
+    }
+
+    function isOneOfRoles(roles) {
+      return getOwnData().role in roles;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // --- Collections ---
+
+    // Members Collection: User profiles
+    match /members/{userId} {
+      // Admins can read and write all user data.
+      allow read, write: if isSignedIn() && isOneOfRoles(['admin']);
+
+      // HEC and Mess Managers can view lists of users.
+      allow list: if isSignedIn() && isOneOfRoles(['hec', 'mess_manager']);
+
+      // A user can read their own data.
+      allow get: if isSignedIn() && request.auth.uid == userId;
+
+      // A user can update their own data, but cannot change their role or verified status.
+      // Profile can only be updated if it is not locked by an admin.
+      allow update: if isSignedIn() && request.auth.uid == userId
+                      && request.resource.data.role == resource.data.role
+                      && request.resource.data.verified == resource.data.verified
+                      && resource.data.profileLocked == false;
+
+      // Authenticated users can create a profile (signup).
+      allow create: if isSignedIn();
+    }
+
+    // Complaints Collection: Student issue tracking
+    match /complaints/{complaintId} {
+      // Students can create their own complaints.
+      allow create: if isSignedIn() && request.resource.data.studentId == request.auth.uid;
+
+      // Admins and HEC can update all complaints.
+      allow update: if isSignedIn() && isOneOfRoles(['admin', 'hec']);
+
+      // Admins/HEC can read all complaints. Students can only read their own.
+      allow read: if isSignedIn() && (isOneOfRoles(['admin', 'hec']) || resource.data.studentId == request.auth.uid);
+    }
+
+    // Mess Bills Collection: Tracks charges for extra items
+    match /messBills/{billId} {
+      // Mess Managers and Admins can create bills.
+      allow create: if isSignedIn() && isOneOfRoles(['mess_manager', 'admin']);
+
+      // Students can read their own bills. Mess Managers and Admins can read all bills.
+      allow read: if isSignedIn() && (isOneOfRoles(['admin', 'mess_manager']) || resource.data.studentId == request.auth.uid);
+    }
+
+    // Daily Extras Collection: Extra food items for sale
+    match /daily_extras/{extraId} {
+      // All verified users can read the daily extras.
+      allow read: if isSignedIn() && isVerified();
+
+      // Only Mess Managers and Admins can create or update extras.
+      allow write: if isSignedIn() && isOneOfRoles(['mess_manager', 'admin']);
+    }
+
+    // Menus Collection: Weekly mess menus for each hall
+    match /menus/{hallId} {
+      // All verified users can read menus.
+      allow read: if isSignedIn() && isVerified();
+
+      // Only Mess Managers and Admins can write menus.
+      allow write: if isSignedIn() && isOneOfRoles(['mess_manager', 'admin']);
+    }
+
+    // Facilities Collection: Hall items available for rent
+    match /facilities/{facilityId} {
+      // All verified users can read the list of facilities.
+      allow read: if isSignedIn() && isVerified();
+      
+      // HEC and Admins can create facilities.
+      allow create: if isSignedIn() && isOneOfRoles(['hec', 'admin']);
+      
+      // HEC/Admins can fully update. Students can only update 'status'.
+      allow update: if isSignedIn() && (
+        isOneOfRoles(['hec', 'admin']) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+      );
+    }
+    
+    // Rentals Collection: Tracks who has rented which facility
+    match /rentals/{rentalId} {
+      // Students can create their own rental records.
+      allow create: if isSignedIn() && request.resource.data.studentId == request.auth.uid;
+
+      // HEC and Admins can read all rentals. Students can only read their own.
+      allow read: if isSignedIn() && (
+        isOneOfRoles(['admin', 'hec']) ||
+        resource.data.studentId == request.auth.uid
+      );
+      
+      // HEC, Admins, and the student who rented the item can update the rental record (e.g., to return it).
+      allow update: if isSignedIn() && (
+        isOneOfRoles(['admin', 'hec']) ||
+        resource.data.studentId == request.auth.uid
+      );
+    }
+
+    // Announcements Collection: Global, role-based, or hall-specific announcements
+    match /announcements/{announcementId} {
+        // Any signed-in and verified user can read announcements.
+        // Filtering logic is handled securely in the client-side queries.
+        allow read: if isSignedIn() && isVerified();
+
+        // Admins, HEC, and Mess Managers can create announcements.
+        // The app logic restricts HEC/Mess Managers to their own hall.
+        allow create: if isSignedIn() && isOneOfRoles(['admin', 'hec', 'mess_manager']);
+    }
+
+    // Posts Collection: For public website updates
+    match /posts/{postId} {
+      // Anyone can read posts.
+      allow read: if true;
+
+      // HEC and Admins can create posts.
+      allow create: if isSignedIn() && isOneOfRoles(['hec', 'admin']);
+    }
+  }
+}
